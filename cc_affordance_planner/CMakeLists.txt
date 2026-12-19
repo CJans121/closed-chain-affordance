@@ -9,12 +9,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Set library output path
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
-# Include Eigen library
-set(EIGEN3_INCLUDE_DIR "/usr/include/eigen3")
-include_directories(include ${EIGEN3_INCLUDE_DIR})
-
 # Find the affordance_util package
 find_package(affordance_util REQUIRED)
+find_package(Eigen3 REQUIRED)
 
 # Create the library with source files
 add_library(${PROJECT_NAME} STATIC
@@ -24,7 +21,7 @@ add_library(${PROJECT_NAME} STATIC
 )
 
 # Link this package's library against affordance_util and pthread
-target_link_libraries(${PROJECT_NAME} PUBLIC affordance_util::affordance_util pthread)
+target_link_libraries(${PROJECT_NAME} PUBLIC affordance_util::affordance_util pthread Eigen3::Eigen)
 
 # Add include directories
 target_include_directories(${PROJECT_NAME} PUBLIC

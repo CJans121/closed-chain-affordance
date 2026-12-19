@@ -9,19 +9,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Set library output path
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
-# Include Eigen library
-set(EIGEN3_INCLUDE_DIR "/usr/include/eigen3")
-include_directories(${EIGEN3_INCLUDE_DIR})
-
 # Find necessary cmake packages
 find_package(yaml-cpp REQUIRED)
 find_package(urdfdom REQUIRED)
+find_package(Eigen3 REQUIRED)
 
 # Define the affordance_util library
 add_library(${PROJECT_NAME} STATIC src/${PROJECT_NAME}/${PROJECT_NAME}.cpp)
 
 # Link libraries against the affordance_util library and make them available to downstream packages
-target_link_libraries(${PROJECT_NAME} PUBLIC yaml-cpp urdfdom_model)
+target_link_libraries(${PROJECT_NAME} PUBLIC yaml-cpp urdfdom_model Eigen3::Eigen)
 
 # Add include directories with different paths for build and install contexts
 target_include_directories(${PROJECT_NAME} PUBLIC
