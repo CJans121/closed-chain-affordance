@@ -18,8 +18,13 @@ This repository contains two C++ packages, `affordance_util` and `cc_affordance_
 1. `C++20`
 2. `eigen3`
 3. `urdfdom`
+4. `yaml-cpp`
 
-Install with `sudo apt install liburdfdom-dev libeigen3-dev`
+#### Ubuntu
+Install with `sudo apt install liburdfdom-dev libeigen3-dev yaml-cpp`
+
+#### Mac
+Install with `brew install urdfdom eigen3 yaml-cpp`
 
 ## Installation Instructions
 Follow these steps to install the `affordance_util` and `cc_affordance_planner` libraries:
