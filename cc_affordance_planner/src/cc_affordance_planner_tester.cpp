@@ -3,6 +3,7 @@
 #include <affordance_util/affordance_util.hpp>
 #include <cc_affordance_planner/cc_affordance_planner.hpp>
 #include <cc_affordance_planner/cc_affordance_planner_interface.hpp>
+#include <iostream>
 #include <iomanip>
 
 // This tester includes hardcoded UR5 robot info to test the CC Affordance
