@@ -115,6 +115,19 @@ enum class UpdateMethod
 };
 
 /**
+ * @brief Enum representing the closed-chain inverse kinematics formulation. PROJECTION is the formulation from the CCA
+ * paper: a Newton-Raphson step on the secondary-joint error through the projected network matrix N, followed by a
+ * closure-error correction on all joints. LOOP_CLOSURE pins the secondary joints at their goals and applies
+ * Newton-Raphson directly to the loop-closure equations for the primary joints. The UpdateMethod (inverse or transpose)
+ * applies to either formulation.
+ */
+enum class IkFormulation
+{
+    PROJECTION,
+    LOOP_CLOSURE
+};
+
+/**
  * @brief Designed to contain the result of the Closed-chain Affordance planner with fields:
  * success indicating success; trajectory_description indicating full or partial trajectory with values, "FULL",
  * "PARTIAL", or "UNSET"; joint_trajectory representing the joint trajectory; planning_time representing time taken for
@@ -146,6 +159,19 @@ struct PlannerConfig
     double closure_err_threshold_lin = 1e-5;
     int ik_max_itr = 200;
     UpdateMethod update_method = UpdateMethod::BEST;
+    IkFormulation ik_formulation = IkFormulation::PROJECTION;
+};
+
+/**
+ * @brief Parameters for a single closed-chain IK step: cond_threshold is the condition number of the Jacobian above
+ * which DLS is used and lambda the DLS damping factor (inverse method); adaptive_gain scales the transpose step with
+ * the gain that minimizes the linearized residual (transpose method).
+ */
+struct StepParams
+{
+    double cond_threshold;
+    double lambda;
+    bool adaptive_gain;
 };
 
 /**
@@ -292,6 +318,9 @@ class CcAffordancePlanner
     double cond_N_threshold_ = 100; // condition number threshold for N to be considered singular
     bool dls_flag_ = false;         // flag indicating whether DLS method was used
     constexpr static double lambda_ = 1.1; // damping factor for the DLS method
+    double cond_Np_threshold_ = 1e3;       // condition number threshold for Np to be considered singular (loop closure)
+    constexpr static double lambda_closure_ = 1e-2;  // damping factor for the DLS method (loop closure)
+    constexpr static double max_closure_step_ = 0.2; // max primary joint step norm per iteration (loop closure)
     constexpr static double goal_min_ = 1e-5; // minimum magnitude to clamp secondary goals to avoid numerical issues
 
   private:
@@ -300,6 +329,7 @@ class CcAffordancePlanner
     double eps_rw_;   // closure error threshold for angular part
     double eps_rv_;   // closure error threshold for linear part
     int max_itr_l_;   // max interations for IK solver
+    IkFormulation ik_formulation_; // closed-chain IK formulation
     //--EOF Planner config parameters
     constexpr static size_t twist_length_ = 6; // length of a twist vector
     Eigen::VectorXd theta_s_tol_;              // IK tolerance for secondary joint goal vector
@@ -318,16 +348,43 @@ class CcAffordancePlanner
                                   Eigen::VectorXd &theta_p, Eigen::VectorXd &theta_s, Eigen::VectorXd &rho);
 
     /**
-     * @brief Given the primary joint angles, desired and current secondary joint angles, and constraint Jacobian,
-     * returns by reference updated primary joint angles. This function must be overriden in child class implementation.
+     * @brief Given a list of closed-chain screw axes and joint angles, returns the closure-error twist of the closed
+     * chain in the space frame.
      *
-     * @param theta_p Eigen::VectorXd containing primary joint angles
-     * @param theta_sd Eigen::VectorXd containing desired secondary joint angles
-     * @param theta_s Eigen::VectorXd containing secondary joint angles
-     * @param N Eigen::MatrixXd representing the constraint Jacobian
+     * @param slist Eigen::MatrixXd containing as columns 6x1 Screws of the closed-chain mechanism
+     * @param thetalist Eigen::VectorXd containing primary and secondary joint angles
+     *
+     * @return Eigen::VectorXd containing the 6x1 closure-error twist
      */
-    virtual void update_theta_p(Eigen::VectorXd &theta_p, const Eigen::VectorXd &theta_sd,
-                                const Eigen::VectorXd &theta_s, const Eigen::MatrixXd &N) = 0;
+    Eigen::VectorXd compute_closure_error(const Eigen::MatrixXd &slist, const Eigen::VectorXd &thetalist);
+
+    /**
+     * @brief Closed-chain IK using the PROJECTION formulation (CCA paper, Algorithms 2 and 3).
+     */
+    std::optional<Eigen::VectorXd> solve_projection(const Eigen::MatrixXd &slist, const Eigen::VectorXd &theta_pg,
+                                                    const Eigen::VectorXd &theta_sg, const Eigen::VectorXd &theta_sd,
+                                                    std::stop_token st);
+
+    /**
+     * @brief Closed-chain IK using the LOOP_CLOSURE formulation: secondary joints pinned at theta_sd, Newton-Raphson on
+     * the closure equations for the primary joints.
+     */
+    std::optional<Eigen::VectorXd> solve_loop_closure(const Eigen::MatrixXd &slist, const Eigen::VectorXd &theta_pg,
+                                                      const Eigen::VectorXd &theta_sd, std::stop_token st);
+
+    /**
+     * @brief Given a Jacobian and a residual, returns the joint step that reduces the residual. This function must be
+     * overriden in child class implementation.
+     *
+     * @param J Eigen::MatrixXd representing the Jacobian (N for PROJECTION, Np for LOOP_CLOSURE)
+     * @param residual Eigen::VectorXd representing the residual (theta_sd - theta_s for PROJECTION, rho for
+     * LOOP_CLOSURE)
+     * @param params StepParams for the step
+     *
+     * @return Eigen::VectorXd containing the joint step
+     */
+    virtual Eigen::VectorXd compute_step(const Eigen::MatrixXd &J, const Eigen::VectorXd &residual,
+                                         const StepParams &params) = 0;
 };
 
 /**
@@ -341,16 +398,11 @@ class CcAffordancePlannerTranspose : public CcAffordancePlanner
 
   private:
     /**
-     * @brief Given the primary joint angles, desired and current secondary joint angles, and constraint Jacobian,
-     * returns by reference updated primary joint angles using the transpose method.
-     *
-     * @param theta_p Eigen::VectorXd containing primary joint angles
-     * @param theta_sd Eigen::VectorXd containing desired secondary joint angles
-     * @param theta_s Eigen::VectorXd containing secondary joint angles
-     * @param N Eigen::MatrixXd representing the constraint Jacobian
+     * @brief Returns the joint step alpha * J^T * residual (transpose method), with alpha = 1 or, if
+     * params.adaptive_gain, the gain minimizing the linearized residual (Buss, 2004).
      */
-    virtual void update_theta_p(Eigen::VectorXd &theta_p, const Eigen::VectorXd &theta_sd,
-                                const Eigen::VectorXd &theta_s, const Eigen::MatrixXd &N) override;
+    virtual Eigen::VectorXd compute_step(const Eigen::MatrixXd &J, const Eigen::VectorXd &residual,
+                                         const StepParams &params) override;
 };
 
 /**
@@ -364,16 +416,10 @@ class CcAffordancePlannerInverse : public CcAffordancePlanner
 
   private:
     /**
-     * @brief Given the primary joint angles, desired and current secondary joint angles, and constraint Jacobian,
-     * returns by reference updated primary joint angles using the pseudoinverse method or DLS if near singularities.
-     *
-     * @param theta_p Eigen::VectorXd containing primary joint angles
-     * @param theta_sd Eigen::VectorXd containing desired secondary joint angles
-     * @param theta_s Eigen::VectorXd containing secondary joint angles
-     * @param N Eigen::MatrixXd representing the constraint Jacobian
+     * @brief Returns the joint step J^+ * residual (pseudoinverse method), or the DLS step if J is near-singular.
      */
-    virtual void update_theta_p(Eigen::VectorXd &theta_p, const Eigen::VectorXd &theta_sd,
-                                const Eigen::VectorXd &theta_s, const Eigen::MatrixXd &N) override;
+    virtual Eigen::VectorXd compute_step(const Eigen::MatrixXd &J, const Eigen::VectorXd &residual,
+                                         const StepParams &params) override;
 };
 
 } // namespace cc_affordance_planner

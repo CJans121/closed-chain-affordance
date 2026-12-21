@@ -188,6 +188,7 @@ plannerConfig.update_method = cc_affordance_planner::UpdateMethod::INVERSE; // m
 plannerConfig.closure_err_threshold_ang = 1e-4; // Threshold for the closed-chain closure angular error
 plannerConfig.closure_err_threshold_lin = 1e-5; // Threshold for the closed-chain closure linear error
 plannerConfig.ik_max_itr = 200; // Limit for the number of iterations for the closed-chain IK solver
+plannerConfig.ik_formulation = cc_affordance_planner::IkFormulation::PROJECTION; // closed-chain IK formulation. Choices are PROJECTION (CCA paper) and LOOP_CLOSURE (secondary joints pinned at their goals, Newton-Raphson on the loop-closure equations). The update method applies to either.
 ```
 
 Optional task description parameters:

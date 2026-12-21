@@ -47,6 +47,9 @@ class CcAffordancePlannerInterface
      * Default is 200.
      * - `update_method`: (Advanced) Specifies the update method to use. Possible values are `INVERSE`, `TRANSPOSE`, and
      * `BEST`. Default is `BEST`.
+     * - `ik_formulation`: (Advanced) Specifies the closed-chain IK formulation. Possible values are `PROJECTION` (CCA
+     * paper) and `LOOP_CLOSURE` (secondary joints pinned at their goals, Newton-Raphson on the loop-closure equations).
+     * Default is `PROJECTION`.
      * - `closure_error_threshold_ang`: (Advanced) Specifies the angular error threshold for closed-chain closure.
      * Default is 1e-4.
      * - `closure_error_threshold_lin`: (Advanced) Specifies the linear error threshold for closed-chain closure.
