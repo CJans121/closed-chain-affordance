@@ -89,6 +89,7 @@ CcAffordancePlanner::CcAffordancePlanner(const PlannerConfig &plannerConfig)
       eps_rv_(plannerConfig.closure_err_threshold_lin),
       max_itr_l_(plannerConfig.ik_max_itr)
 {
+    ik_formulation_ = plannerConfig.ik_formulation;
 }
 
 PlannerResult CcAffordancePlanner::generate_approach_motion_joint_trajectory(const Eigen::MatrixXd &slist,
@@ -497,6 +498,11 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::call_cc_ik_solver(const Eige
                                                                       const Eigen::VectorXd &theta_sd,
                                                                       std::stop_token st)
 {
+    if (ik_formulation_ == IkFormulation::LOOP_CLOSURE)
+    {
+        return this->solve_loop_closure(slist, theta_pg, theta_sd, st);
+    }
+
 
     /* Eigen resizings */
     Eigen::VectorXd thetalist; // helper variable holding theta_p, theta_s
@@ -580,6 +586,11 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::call_cc_ik_solver(const Eige
                                                                       const Eigen::VectorXd &theta_sg,
                                                                       const Eigen::VectorXd &theta_sd)
 {
+    if (ik_formulation_ == IkFormulation::LOOP_CLOSURE)
+    {
+        return this->solve_loop_closure(slist, theta_pg, theta_sd, std::stop_token{});
+    }
+
 
     /* Eigen resizings */
     Eigen::VectorXd thetalist; // helper variable holding theta_p, theta_s
@@ -695,6 +706,103 @@ void CcAffordancePlanner::adjust_for_closure_error(
     Tse = affordance_util::FKinSpace(des_endlink_htm_, slist, thetalist);
     rho = affordance_util::Adjoint(Tse) *
           affordance_util::se3ToVec(affordance_util::MatrixLog6(affordance_util::TransInv(Tse)));
+}
+
+//------------------------------------------------------------------------------------------------------------------
+// LOOP_CLOSURE formulation of the closed-chain IK
+//
+// The secondary joints (affordance and any controlled EE orientation joints) are pinned at their goals,
+// theta_s = theta_sd, and Newton-Raphson is applied directly to the loop-closure equations rho(theta_p; theta_sd) = 0
+// for the primary joints. With the inverse update method the step is theta_p <- theta_p + Np^+ rho, which converges
+// quadratically since Np has full row rank at non-singular closed-chain configurations. The minimum-norm step keeps
+// the solution close to the initial guess. With the transpose update method the step is alpha * Np^T rho, with
+// alpha the gain that minimizes the linearized closure error (Buss, 2004).
+//------------------------------------------------------------------------------------------------------------------
+namespace
+{
+// Max primary joint step norm per iteration, rad (or m for prismatic joints). Keeps a poorly conditioned step from
+// jumping to a distant solution branch. Near the solution, steps are far smaller than this.
+constexpr double max_closure_step = 0.2;
+
+// Closure-error twist of the closed chain in the space frame
+Eigen::VectorXd closure_error(const Eigen::MatrixXd &slist, const Eigen::VectorXd &thetalist)
+{
+    const Eigen::Matrix4d des_endlink_htm = Eigen::Matrix4d::Identity(); // desired HTM for the end link
+    const Eigen::Matrix4d Tse = affordance_util::FKinSpace(des_endlink_htm, slist, thetalist);
+    return affordance_util::Adjoint(Tse) *
+           affordance_util::se3ToVec(affordance_util::MatrixLog6(affordance_util::TransInv(Tse)));
+}
+} // namespace
+
+Eigen::VectorXd CcAffordancePlannerInverse::compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho)
+{
+    // Relative singular-value threshold below which Np is treated as near-singular, and the damping used in that case
+    constexpr double sv_ratio_threshold = 1e-3;
+    constexpr double dls_lambda = 1e-2;
+
+    const Eigen::JacobiSVD<Eigen::MatrixXd> svd(Np);
+    const Eigen::VectorXd &sv = svd.singularValues();
+
+    if (sv(sv.size() - 1) < sv_ratio_threshold * sv(0)) // near-singular: use Damped Least Squares
+    {
+        dls_flag_ = true;
+        const Eigen::MatrixXd NNt = Np * Np.transpose();
+        const Eigen::MatrixXd I = Eigen::MatrixXd::Identity(NNt.rows(), NNt.cols());
+        return Np.transpose() * (NNt + dls_lambda * dls_lambda * I).completeOrthogonalDecomposition().solve(rho);
+    }
+    return Np.completeOrthogonalDecomposition().pseudoInverse() * rho;
+}
+
+Eigen::VectorXd CcAffordancePlannerTranspose::compute_closure_step(const Eigen::MatrixXd &Np,
+                                                                   const Eigen::VectorXd &rho)
+{
+    const Eigen::VectorXd step = Np.transpose() * rho;
+    const Eigen::VectorXd NNt_rho = Np * step;
+    const double denom = NNt_rho.squaredNorm();
+    return denom > 0.0 ? (rho.dot(NNt_rho) / denom) * step : step;
+}
+
+std::optional<Eigen::VectorXd> CcAffordancePlanner::solve_loop_closure(const Eigen::MatrixXd &slist,
+                                                                       const Eigen::VectorXd &theta_pg,
+                                                                       const Eigen::VectorXd &theta_sd,
+                                                                       std::stop_token st)
+{
+    Eigen::VectorXd thetalist(slist.cols()); // helper variable holding theta_p, theta_s
+    Eigen::VectorXd theta_p = theta_pg;
+    thetalist << theta_p, theta_sd;
+
+    // Closure error at the starting point
+    Eigen::VectorXd rho = closure_error(slist, thetalist);
+    bool err = rho.head(3).norm() > eps_rw_ || rho.tail(3).norm() > eps_rv_;
+
+    int loop_counter_i = 0;
+    while (err && loop_counter_i < max_itr_l_ && !st.stop_requested())
+    {
+        loop_counter_i = loop_counter_i + 1;
+
+        // Primary network matrix at the current configuration
+        const Eigen::MatrixXd Np = affordance_util::JacobianSpace(slist, thetalist).leftCols(nof_pjoints_);
+
+        // Newton step on the closure equations, capped in size
+        Eigen::VectorXd delta_theta_p = this->compute_closure_step(Np, rho);
+        const double step_norm = delta_theta_p.norm();
+        if (step_norm > max_closure_step)
+        {
+            delta_theta_p *= max_closure_step / step_norm;
+        }
+        theta_p += delta_theta_p;
+
+        // Update closure error
+        thetalist << theta_p, theta_sd;
+        rho = closure_error(slist, thetalist);
+        err = rho.head(3).norm() > eps_rw_ || rho.tail(3).norm() > eps_rv_;
+    }
+
+    if (!err)
+    {
+        return thetalist;
+    }
+    return std::nullopt; // no solution found within max_itr_l_
 }
 
 } // namespace cc_affordance_planner

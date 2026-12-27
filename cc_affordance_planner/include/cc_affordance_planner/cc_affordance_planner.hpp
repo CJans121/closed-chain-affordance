@@ -115,6 +115,19 @@ enum class UpdateMethod
 };
 
 /**
+ * @brief Enum representing the closed-chain inverse kinematics formulation. PROJECTION is the formulation from the CCA
+ * paper: a Newton-Raphson step on the secondary-joint error through the projected network matrix N, followed by a
+ * closure-error correction on all joints. LOOP_CLOSURE pins the secondary joints at their goals and applies
+ * Newton-Raphson directly to the loop-closure equations for the primary joints. The UpdateMethod (inverse or transpose)
+ * applies to either formulation.
+ */
+enum class IkFormulation
+{
+    PROJECTION,
+    LOOP_CLOSURE
+};
+
+/**
  * @brief Designed to contain the result of the Closed-chain Affordance planner with fields:
  * success indicating success; trajectory_description indicating full or partial trajectory with values, "FULL",
  * "PARTIAL", or "UNSET"; joint_trajectory representing the joint trajectory; planning_time representing time taken for
@@ -146,6 +159,7 @@ struct PlannerConfig
     double closure_err_threshold_lin = 1e-5;
     int ik_max_itr = 200;
     UpdateMethod update_method = UpdateMethod::BEST;
+    IkFormulation ik_formulation = IkFormulation::PROJECTION;
 };
 
 /**
@@ -300,6 +314,7 @@ class CcAffordancePlanner
     double eps_rw_;   // closure error threshold for angular part
     double eps_rv_;   // closure error threshold for linear part
     int max_itr_l_;   // max interations for IK solver
+    IkFormulation ik_formulation_ = IkFormulation::PROJECTION; // closed-chain IK formulation
     //--EOF Planner config parameters
     constexpr static size_t twist_length_ = 6; // length of a twist vector
     Eigen::VectorXd theta_s_tol_;              // IK tolerance for secondary joint goal vector
@@ -328,6 +343,31 @@ class CcAffordancePlanner
      */
     virtual void update_theta_p(Eigen::VectorXd &theta_p, const Eigen::VectorXd &theta_sd,
                                 const Eigen::VectorXd &theta_s, const Eigen::MatrixXd &N) = 0;
+
+    /**
+     * @brief Closed-chain IK using the LOOP_CLOSURE formulation: secondary joints pinned at theta_sd, Newton-Raphson on
+     * the loop-closure equations for the primary joints.
+     *
+     * @param slist Eigen::MatrixXd containing as columns 6x1 Screws of the closed-chain mechanism
+     * @param theta_pg Eigen::VectorXd containing guesses for the primary joints
+     * @param theta_sd Eigen::VectorXd containing goals for the secondary joints
+     * @param st std::stop_token for cooperative interruption when multi-threading
+     *
+     * @return Eigen::VectorXd containing the inverse kinematics solution (including the exact secondary joint goals)
+     */
+    std::optional<Eigen::VectorXd> solve_loop_closure(const Eigen::MatrixXd &slist, const Eigen::VectorXd &theta_pg,
+                                                      const Eigen::VectorXd &theta_sd, std::stop_token st);
+
+    /**
+     * @brief Given the primary network matrix and the closure error, returns the primary joint step for the
+     * LOOP_CLOSURE formulation. This function must be overriden in child class implementation.
+     *
+     * @param Np Eigen::MatrixXd representing the primary network matrix
+     * @param rho Eigen::VectorXd representing the closure-error twist
+     *
+     * @return Eigen::VectorXd containing the primary joint step
+     */
+    virtual Eigen::VectorXd compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho) = 0;
 };
 
 /**
@@ -351,6 +391,11 @@ class CcAffordancePlannerTranspose : public CcAffordancePlanner
      */
     virtual void update_theta_p(Eigen::VectorXd &theta_p, const Eigen::VectorXd &theta_sd,
                                 const Eigen::VectorXd &theta_s, const Eigen::MatrixXd &N) override;
+
+    /**
+     * @brief Returns the primary joint step for the LOOP_CLOSURE formulation (see base class).
+     */
+    virtual Eigen::VectorXd compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho) override;
 };
 
 /**
@@ -374,6 +419,11 @@ class CcAffordancePlannerInverse : public CcAffordancePlanner
      */
     virtual void update_theta_p(Eigen::VectorXd &theta_p, const Eigen::VectorXd &theta_sd,
                                 const Eigen::VectorXd &theta_s, const Eigen::MatrixXd &N) override;
+
+    /**
+     * @brief Returns the primary joint step for the LOOP_CLOSURE formulation (see base class).
+     */
+    virtual Eigen::VectorXd compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho) override;
 };
 
 } // namespace cc_affordance_planner
