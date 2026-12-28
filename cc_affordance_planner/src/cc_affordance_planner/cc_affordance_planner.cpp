@@ -716,7 +716,10 @@ void CcAffordancePlanner::adjust_for_closure_error(
 // for the primary joints. With the inverse update method the step is theta_p <- theta_p + Np^+ rho, which converges
 // quadratically since Np has full row rank at non-singular closed-chain configurations. The minimum-norm step keeps
 // the solution close to the initial guess. With the transpose update method the step is alpha * Np^T rho, with
-// alpha the gain that minimizes the linearized closure error (Buss, 2004).
+// alpha the gain that minimizes the linearized closure error (Buss, 2004). Each step is capped in size. With the
+// inverse method, a step that does not reduce the closure error is replaced by a damped least-squares step, which
+// moves the joints off singular configurations where the Newton step cannot make progress. The transpose step weights
+// each singular direction by its singular value, so it is not amplified near singularities and is taken as is.
 //------------------------------------------------------------------------------------------------------------------
 namespace
 {
@@ -736,21 +739,20 @@ Eigen::VectorXd closure_error(const Eigen::MatrixXd &slist, const Eigen::VectorX
 
 Eigen::VectorXd CcAffordancePlannerInverse::compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho)
 {
-    // Relative singular-value threshold below which Np is treated as near-singular, and the damping used in that case
-    constexpr double sv_ratio_threshold = 1e-3;
-    constexpr double dls_lambda = 1e-2;
-
-    const Eigen::JacobiSVD<Eigen::MatrixXd> svd(Np);
-    const Eigen::VectorXd &sv = svd.singularValues();
-
-    if (sv(sv.size() - 1) < sv_ratio_threshold * sv(0)) // near-singular: use Damped Least Squares
-    {
-        dls_flag_ = true;
-        const Eigen::MatrixXd NNt = Np * Np.transpose();
-        const Eigen::MatrixXd I = Eigen::MatrixXd::Identity(NNt.rows(), NNt.cols());
-        return Np.transpose() * (NNt + dls_lambda * dls_lambda * I).completeOrthogonalDecomposition().solve(rho);
-    }
+    // Newton step (minimum-norm, rank-revealing pseudoinverse)
     return Np.completeOrthogonalDecomposition().pseudoInverse() * rho;
+}
+
+std::optional<Eigen::VectorXd> CcAffordancePlannerInverse::compute_fallback_closure_step(const Eigen::MatrixXd &Np,
+                                                                                        const Eigen::VectorXd &rho)
+{
+    // Damped least squares
+    constexpr double dls_lambda = 1e-2;
+    dls_flag_ = true;
+    const Eigen::MatrixXd NNt = Np * Np.transpose();
+    const Eigen::MatrixXd I = Eigen::MatrixXd::Identity(NNt.rows(), NNt.cols());
+    return Eigen::VectorXd(Np.transpose() *
+                           (NNt + dls_lambda * dls_lambda * I).completeOrthogonalDecomposition().solve(rho));
 }
 
 Eigen::VectorXd CcAffordancePlannerTranspose::compute_closure_step(const Eigen::MatrixXd &Np,
@@ -760,6 +762,13 @@ Eigen::VectorXd CcAffordancePlannerTranspose::compute_closure_step(const Eigen::
     const Eigen::VectorXd NNt_rho = Np * step;
     const double denom = NNt_rho.squaredNorm();
     return denom > 0.0 ? (rho.dot(NNt_rho) / denom) * step : step;
+}
+
+std::optional<Eigen::VectorXd> CcAffordancePlannerTranspose::compute_fallback_closure_step(
+    [[maybe_unused]] const Eigen::MatrixXd &Np, [[maybe_unused]] const Eigen::VectorXd &rho)
+{
+    // No fallback: the transpose step is not amplified near singularities, so it is always taken
+    return std::nullopt;
 }
 
 std::optional<Eigen::VectorXd> CcAffordancePlanner::solve_loop_closure(const Eigen::MatrixXd &slist,
@@ -784,17 +793,34 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::solve_loop_closure(const Eig
         const Eigen::MatrixXd Np = affordance_util::JacobianSpace(slist, thetalist).leftCols(nof_pjoints_);
 
         // Newton step on the closure equations, capped in size
-        Eigen::VectorXd delta_theta_p = this->compute_closure_step(Np, rho);
-        const double step_norm = delta_theta_p.norm();
-        if (step_norm > max_closure_step)
-        {
-            delta_theta_p *= max_closure_step / step_norm;
-        }
-        theta_p += delta_theta_p;
+        auto capped = [](Eigen::VectorXd step) {
+            const double step_norm = step.norm();
+            if (step_norm > max_closure_step)
+            {
+                step *= max_closure_step / step_norm;
+            }
+            return step;
+        };
+        Eigen::VectorXd delta_theta_p = capped(this->compute_closure_step(Np, rho));
+        Eigen::VectorXd trial(slist.cols());
+        trial << theta_p + delta_theta_p, theta_sd;
+        Eigen::VectorXd rho_trial = closure_error(slist, trial);
 
-        // Update closure error
-        thetalist << theta_p, theta_sd;
-        rho = closure_error(slist, thetalist);
+        // If the step does not reduce the closure error, take the fallback step instead (if the method has one)
+        if (rho_trial.norm() >= rho.norm())
+        {
+            if (const auto fallback = this->compute_fallback_closure_step(Np, rho))
+            {
+                delta_theta_p = capped(*fallback);
+                trial << theta_p + delta_theta_p, theta_sd;
+                rho_trial = closure_error(slist, trial);
+            }
+        }
+
+        // Update joints and closure error
+        theta_p += delta_theta_p;
+        thetalist = trial;
+        rho = rho_trial;
         err = rho.head(3).norm() > eps_rw_ || rho.tail(3).norm() > eps_rv_;
     }
 

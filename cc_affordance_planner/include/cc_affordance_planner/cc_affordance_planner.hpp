@@ -368,6 +368,20 @@ class CcAffordancePlanner
      * @return Eigen::VectorXd containing the primary joint step
      */
     virtual Eigen::VectorXd compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho) = 0;
+
+    /**
+     * @brief Given the primary network matrix and the closure error, returns the fallback primary joint step for the
+     * LOOP_CLOSURE formulation, used when the regular step does not reduce the closure error (e.g., when starting at
+     * a singular configuration). This function must be overriden in child class implementation.
+     *
+     * @param Np Eigen::MatrixXd representing the primary network matrix
+     * @param rho Eigen::VectorXd representing the closure-error twist
+     *
+     * @return std::optional<Eigen::VectorXd> containing the fallback primary joint step, or std::nullopt if the
+     * method has no fallback, in which case the regular step is always taken
+     */
+    virtual std::optional<Eigen::VectorXd> compute_fallback_closure_step(const Eigen::MatrixXd &Np,
+                                                                         const Eigen::VectorXd &rho) = 0;
 };
 
 /**
@@ -396,6 +410,12 @@ class CcAffordancePlannerTranspose : public CcAffordancePlanner
      * @brief Returns the primary joint step for the LOOP_CLOSURE formulation (see base class).
      */
     virtual Eigen::VectorXd compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho) override;
+
+    /**
+     * @brief Returns the fallback primary joint step for the LOOP_CLOSURE formulation (see base class).
+     */
+    virtual std::optional<Eigen::VectorXd> compute_fallback_closure_step(const Eigen::MatrixXd &Np,
+                                                                         const Eigen::VectorXd &rho) override;
 };
 
 /**
@@ -424,6 +444,12 @@ class CcAffordancePlannerInverse : public CcAffordancePlanner
      * @brief Returns the primary joint step for the LOOP_CLOSURE formulation (see base class).
      */
     virtual Eigen::VectorXd compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho) override;
+
+    /**
+     * @brief Returns the fallback primary joint step for the LOOP_CLOSURE formulation (see base class).
+     */
+    virtual std::optional<Eigen::VectorXd> compute_fallback_closure_step(const Eigen::MatrixXd &Np,
+                                                                         const Eigen::VectorXd &rho) override;
 };
 
 } // namespace cc_affordance_planner
