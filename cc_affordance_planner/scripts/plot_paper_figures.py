@@ -111,7 +111,7 @@ def fig_ik_benchmark(data, out, default_budget):
             ax.set_ylabel("Full trajectories (%)")
             ax.text(default_budget * 0.88, 3, "default", rotation=90, fontsize=6.5, color=MUTED, ha="right",
                     va="bottom")
-            ax.text(1.3, either + 1.5, "solved by either", fontsize=6.5, color=MUTED, va="bottom")
+            ax.text(1.3, either + 1.5, "either method", fontsize=6.5, color=MUTED, va="bottom")
 
         # (b) iterations per point vs. tau: median dot, interquartile bar, 5-95% whisker
         ax = axes[1, c]
@@ -127,6 +127,9 @@ def fig_ik_benchmark(data, out, default_budget):
                 if m == "projection":
                     ax.annotate(f"{p50:.0f}", (x, p50), xytext=(7, 0), textcoords="offset points",
                                 ha="left", va="center", fontsize=6.8, color=pb.INK)
+                else:
+                    ax.annotate(f"{p50:g}", (x, p50), xytext=(6, 0), textcoords="offset points",
+                                ha="left", va="center", fontsize=6.8, color=pb.INK)
         ax.set_yscale("log")
         ax.set_ylim(1, 1e4)
         ax.set_xlim(0.5, 4.5)
@@ -136,15 +139,11 @@ def fig_ik_benchmark(data, out, default_budget):
             ax.set_xlabel(r"Secondary joints $\tau$")
         if c == 0:
             ax.set_ylabel("Iterations per point")
-            ax.text(2.5, 6.5, "loop closure: median 2 at every $\\tau$", fontsize=6.8, color=MUTED, ha="center",
-                    va="bottom")
 
     panel_tag(axes[0, 0], "(a)")
     panel_tag(axes[1, 0], "(b)")
-    h, l = method_handles()
-    h += [Line2D([0], [0], color=MUTED, linewidth=5.0, alpha=0.45), Line2D([0], [0], color=MUTED, linewidth=0.9)]
-    l += ["25-75%", "5-95%"]
-    fig.legend(h, l, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.035), frameon=False,
+    h, l = method_handles()  # percentile bars in (b) are described in the caption
+    fig.legend(h, l, loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.035), frameon=False,
                handlelength=1.8, columnspacing=1.6)
     save(fig, out, "fig_ik_benchmark")
 
@@ -177,7 +176,6 @@ def fig_ik_time(data, out, warmup=100):
             ax.set_xlabel("Planning time per trajectory (ms)")
         if c == 0:
             ax.set_ylabel("Trajectories (%)")
-            ax.text(0.06, 52, "median", fontsize=6.5, color=MUTED, va="bottom")
     h, l = method_handles()
     fig.legend(h, l, loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.09), frameon=False, handlelength=1.8,
                columnspacing=1.6)
@@ -224,6 +222,7 @@ def fig_ik_convergence(order_rows, order_points, out):
     # (a) order: binned median and 10-90% band of the next step size
     edges = np.logspace(-10, 0, 31)
     orders = {}
+    curves = {}
     for m in METHODS:
         x, y = step_pairs(order_rows, ROBOTS, m)
         orders[m] = order_estimate(order_rows, ROBOTS, m)
@@ -237,21 +236,24 @@ def fig_ik_convergence(order_rows, order_points, out):
             med.append(med_), lo.append(lo_), hi.append(hi_)
         ax1.fill_between(cx, lo, hi, color=COLORS[m], alpha=0.22, linewidth=0)
         ax1.loglog(cx, med, color=COLORS[m], linewidth=2.0, marker="o", ms=3, mec="white", mew=0.6)
-    g = np.logspace(-10, 0, 50)
-    ax1.loglog(g, 0.9 * g, color=MUTED, linewidth=0.9, linestyle=(0, (4, 3)), zorder=1)
-    ax1.loglog(g, 0.8 * g ** 2, color=MUTED, linewidth=0.9, linestyle=(0, (1, 2)), zorder=1)
-    ax1.text(2e-7, 2e-7 * 0.9 * 5, "slope 1", rotation=31, fontsize=7, color=MUTED, ha="center")
-    ax1.text(6e-7, 3e-12, "slope 2", rotation=50, fontsize=7, color=MUTED, ha="center")
+        curves[m] = (np.array(cx), np.array(med))
+    # Measured order (slope on log-log axes) written next to each curve
+    for m, (frac, dx, dy) in {"projection": (0.45, -6, 8), "loop_closure": (0.45, 8, -8)}.items():
+        cx, cy = curves[m]
+        i = int(frac * (len(cx) - 1))
+        ax1.annotate(f"slope {orders[m]:.2f}", (cx[i], cy[i]), xytext=(dx, dy), textcoords="offset points",
+                     ha="right" if dx < 0 else "left", va="center", fontsize=7.5, fontweight="bold",
+                     color=COLORS[m])
     ax1.set_xlim(1e-10, 1)
     ax1.set_ylim(1e-15, 1)
     ax1.set_xticks([1e-10, 1e-8, 1e-6, 1e-4, 1e-2, 1])
     ax1.set_yticks([1e-15, 1e-12, 1e-9, 1e-6, 1e-3, 1])
     ax1.minorticks_off()
-    ax1.set_xlabel(r"Step size $\|\Delta\theta_p^{(i)}\|$")
-    ax1.set_ylabel(r"Next step size $\|\Delta\theta_p^{(i+1)}\|$")
+    ax1.set_xlabel(r"Step size $\|\Delta\theta_p^{(i)}\|$ (rad)")
+    ax1.set_ylabel(r"Next step size $\|\Delta\theta_p^{(i+1)}\|$ (rad)")
     ax1.set_title("Convergence order", pad=6)
     h = [Line2D([0], [0], color=COLORS[m], linewidth=2.0) for m in METHODS]
-    ax1.legend(h, [f"{LABELS[m]} ($\\hat{{q}}$ = {orders[m]:.2f})" for m in METHODS], loc="lower right",
+    ax1.legend(h, [LABELS[m] for m in METHODS], loc="lower right",
                handlelength=1.6)
     panel_tag(ax1, "(a)")
 
@@ -266,7 +268,7 @@ def fig_ik_convergence(order_rows, order_points, out):
                     zorder=2 + t)
     corr = np.corrcoef(pred, meas)[0, 1]
     med = np.median(np.abs(pred - meas))
-    ax2.text(0.04, 0.96, f"n = {len(pred):,} solves\ncorrelation {corr:.4f}\nmedian |error| {med:.1e}",
+    ax2.text(0.04, 0.96, "correlation {:.4f}\nmedian absolute difference\n${} \\times 10^{{{}}}$".format(corr, *f"{med:.1e}".split("e")[0:1], int(f"{med:.1e}".split("e")[1])),
              transform=ax2.transAxes, va="top", fontsize=7.5, color=pb.INK, linespacing=1.4)
     ax2.set_xlim(lo, 1)
     ax2.set_ylim(lo, 1)
