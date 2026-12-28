@@ -72,3 +72,11 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake
 # Add the cc_affordance_planner library tester and link it against the cc_affordance_planner library
 add_executable(${PROJECT_NAME}_tester src/${PROJECT_NAME}_tester.cpp)
 target_link_libraries(${PROJECT_NAME}_tester ${PROJECT_NAME})
+
+# IK diagnostics exporter: writes CSVs comparing the PROJECTION and LOOP_CLOSURE formulations
+add_executable(${PROJECT_NAME}_ik_stats src/${PROJECT_NAME}_ik_stats.cpp)
+target_link_libraries(${PROJECT_NAME}_ik_stats ${PROJECT_NAME})
+
+# Randomized benchmark of the PROJECTION and LOOP_CLOSURE formulations (see scripts/run_benchmark.sh)
+add_executable(${PROJECT_NAME}_benchmark src/${PROJECT_NAME}_benchmark.cpp)
+target_link_libraries(${PROJECT_NAME}_benchmark ${PROJECT_NAME})

@@ -135,6 +135,36 @@ enum class IkFormulation
  * "inverse with dls", and "transpose"; includes_gripper_trajectory indicating whether the result includes gripper
  * trajectory; and task_description representing the task description used for planning.
  */
+/**
+ * @brief IK diagnostics for one solver iteration (recorded only if PlannerConfig::record_ik_history is set).
+ * Iteration 0 is the starting guess. theta_s_err is the infinity norm of theta_sd - theta_s (always 0 for
+ * LOOP_CLOSURE, where the secondary joints are pinned); step_norm is the norm of the primary joint change.
+ */
+struct IkIterationStats
+{
+    int iteration = 0;
+    double closure_err_ang = 0.0;
+    double closure_err_lin = 0.0;
+    double theta_s_err = 0.0;
+    double step_norm = 0.0;
+};
+
+/**
+ * @brief IK diagnostics for one closed-chain IK solve, i.e. one trajectory point (recorded only if
+ * PlannerConfig::record_ik_stats or record_ik_history is set). history is filled only with record_ik_history.
+ */
+struct IkSolveStats
+{
+    int iterations = 0;
+    double closure_err_ang = 0.0;
+    double closure_err_lin = 0.0;
+    double theta_s_err = 0.0;
+    bool converged = false;
+    std::chrono::microseconds solve_time{0};
+    std::vector<IkIterationStats> history;
+    Eigen::VectorXd solution; // final joint values (primary then secondary) of this solve
+};
+
 struct PlannerResult
 {
     bool success = false;
@@ -145,6 +175,8 @@ struct PlannerResult
     std::string update_trail = "";
     bool includes_gripper_trajectory = false;
     TaskDescription task_description;
+    std::vector<IkSolveStats> ik_stats; // one entry per IK solve; empty unless IK diagnostics are enabled
+    Eigen::MatrixXd ik_slist;           // closed-chain screw list used by the IK solves (with IK diagnostics)
 };
 
 /**
@@ -160,6 +192,8 @@ struct PlannerConfig
     int ik_max_itr = 200;
     UpdateMethod update_method = UpdateMethod::BEST;
     IkFormulation ik_formulation = IkFormulation::PROJECTION;
+    bool record_ik_stats = false;   // record per-solve IK diagnostics in PlannerResult::ik_stats
+    bool record_ik_history = false; // also record per-iteration IK diagnostics (implies record_ik_stats)
 };
 
 /**
@@ -315,6 +349,9 @@ class CcAffordancePlanner
     double eps_rv_;   // closure error threshold for linear part
     int max_itr_l_;   // max interations for IK solver
     IkFormulation ik_formulation_ = IkFormulation::PROJECTION; // closed-chain IK formulation
+    bool record_ik_stats_ = false;            // record per-solve IK diagnostics
+    bool record_ik_history_ = false;          // record per-iteration IK diagnostics
+    std::vector<IkSolveStats> ik_stats_;      // IK diagnostics for the current trajectory
     //--EOF Planner config parameters
     constexpr static size_t twist_length_ = 6; // length of a twist vector
     Eigen::VectorXd theta_s_tol_;              // IK tolerance for secondary joint goal vector
@@ -343,6 +380,13 @@ class CcAffordancePlanner
      */
     virtual void update_theta_p(Eigen::VectorXd &theta_p, const Eigen::VectorXd &theta_sd,
                                 const Eigen::VectorXd &theta_s, const Eigen::MatrixXd &N) = 0;
+
+    /**
+     * @brief Records the diagnostics of one IK solve in ik_stats_.
+     */
+    void record_ik_solve_(const int iterations, const Eigen::VectorXd &rho, const double theta_s_err,
+                          const bool converged, const std::chrono::high_resolution_clock::time_point &start_time,
+                          std::vector<IkIterationStats> history, const Eigen::VectorXd &solution);
 
     /**
      * @brief Closed-chain IK using the LOOP_CLOSURE formulation: secondary joints pinned at theta_sd, Newton-Raphson on

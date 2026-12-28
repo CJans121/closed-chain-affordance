@@ -3,6 +3,11 @@
 
 namespace cc_affordance_planner
 {
+// Closure-error helper defined with the LOOP_CLOSURE code below; also used by the IK diagnostics
+namespace
+{
+Eigen::VectorXd closure_error(const Eigen::MatrixXd &slist, const Eigen::VectorXd &thetalist);
+} // namespace
 
 TaskDescription::TaskDescription(const PlanningType &planningType)
 {
@@ -90,6 +95,8 @@ CcAffordancePlanner::CcAffordancePlanner(const PlannerConfig &plannerConfig)
       max_itr_l_(plannerConfig.ik_max_itr)
 {
     ik_formulation_ = plannerConfig.ik_formulation;
+    record_ik_history_ = plannerConfig.record_ik_history;
+    record_ik_stats_ = plannerConfig.record_ik_stats || plannerConfig.record_ik_history;
 }
 
 PlannerResult CcAffordancePlanner::generate_approach_motion_joint_trajectory(const Eigen::MatrixXd &slist,
@@ -102,6 +109,7 @@ PlannerResult CcAffordancePlanner::generate_approach_motion_joint_trajectory(con
     auto start_time = std::chrono::high_resolution_clock::now(); // Monitor clock to track planning time
 
     PlannerResult plannerResult; // Result of the planner
+    ik_stats_.clear(); // IK diagnostics for this trajectory (filled only if enabled)
 
     // Clamp theta_sdf to minimum goal magnitude to avoid potential numerical issues
     const Eigen::VectorXd theta_sdf_clamped = affordance_util::clamp_to_magnitude_minimum(theta_sdf, goal_min_);
@@ -191,6 +199,11 @@ PlannerResult CcAffordancePlanner::generate_approach_motion_joint_trajectory(con
     // Indicate if DLS was used
     plannerResult.update_trail = dls_flag_ ? "dls and " : plannerResult.update_trail;
 
+    plannerResult.ik_stats = ik_stats_; // empty unless IK diagnostics are enabled
+    if (record_ik_stats_)
+    {
+        plannerResult.ik_slist = slist;
+    }
     return plannerResult;
 }
 
@@ -203,6 +216,7 @@ PlannerResult CcAffordancePlanner::generate_approach_motion_joint_trajectory(con
     auto start_time = std::chrono::high_resolution_clock::now(); // Monitor clock to track planning time
 
     PlannerResult plannerResult; // Result of the planner
+    ik_stats_.clear(); // IK diagnostics for this trajectory (filled only if enabled)
 
     // Clamp theta_sdf to minimum goal magnitude to avoid potential numerical issues
     const Eigen::VectorXd theta_sdf_clamped = affordance_util::clamp_to_magnitude_minimum(theta_sdf, goal_min_);
@@ -293,6 +307,11 @@ PlannerResult CcAffordancePlanner::generate_approach_motion_joint_trajectory(con
     // Indicate if DLS was used
     plannerResult.update_trail = dls_flag_ ? "dls and " : plannerResult.update_trail;
 
+    plannerResult.ik_stats = ik_stats_; // empty unless IK diagnostics are enabled
+    if (record_ik_stats_)
+    {
+        plannerResult.ik_slist = slist;
+    }
     return plannerResult;
 }
 
@@ -306,6 +325,7 @@ PlannerResult CcAffordancePlanner::generate_affordance_motion_joint_trajectory(c
     auto start_time = std::chrono::high_resolution_clock::now(); // Monitor clock to track planning time
 
     PlannerResult plannerResult; // Result of the planner
+    ik_stats_.clear(); // IK diagnostics for this trajectory (filled only if enabled)
 
     // Clamp theta_sdf to minimum goal magnitude to avoid potential numerical issues
     const Eigen::VectorXd theta_sdf_clamped = affordance_util::clamp_to_magnitude_minimum(theta_sdf, goal_min_);
@@ -391,6 +411,11 @@ PlannerResult CcAffordancePlanner::generate_affordance_motion_joint_trajectory(c
     // Indicate if DLS was used
     plannerResult.update_trail = dls_flag_ ? "dls and " : plannerResult.update_trail;
 
+    plannerResult.ik_stats = ik_stats_; // empty unless IK diagnostics are enabled
+    if (record_ik_stats_)
+    {
+        plannerResult.ik_slist = slist;
+    }
     return plannerResult;
 }
 
@@ -403,6 +428,7 @@ PlannerResult CcAffordancePlanner::generate_affordance_motion_joint_trajectory(c
     auto start_time = std::chrono::high_resolution_clock::now(); // Monitor clock to track planning time
 
     PlannerResult plannerResult; // Result of the planner
+    ik_stats_.clear(); // IK diagnostics for this trajectory (filled only if enabled)
 
     // Clamp theta_sdf to minimum goal magnitude to avoid potential numerical issues
     const Eigen::VectorXd theta_sdf_clamped = affordance_util::clamp_to_magnitude_minimum(theta_sdf, goal_min_);
@@ -489,6 +515,11 @@ PlannerResult CcAffordancePlanner::generate_affordance_motion_joint_trajectory(c
     // Indicate if DLS was used
     plannerResult.update_trail = dls_flag_ ? "dls and " : plannerResult.update_trail;
 
+    plannerResult.ik_stats = ik_stats_; // empty unless IK diagnostics are enabled
+    if (record_ik_stats_)
+    {
+        plannerResult.ik_slist = slist;
+    }
     return plannerResult;
 }
 
@@ -533,6 +564,18 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::call_cc_ik_solver(const Eige
     bool err = ((theta_s_err.array() > theta_s_tol_.array()).any() || rho.head(3).norm() > eps_rw_ ||
                 rho.tail(3).norm() > eps_rv_);
 
+    // IK diagnostics (only when enabled; read-only, does not affect the solve)
+    const auto ik_start_time = std::chrono::high_resolution_clock::now();
+    std::vector<IkIterationStats> ik_history;
+    if (record_ik_history_)
+    {
+        Eigen::VectorXd thetalist_start(slist.cols());
+        thetalist_start << theta_p, theta_s;
+        const Eigen::VectorXd rho_start = closure_error(slist, thetalist_start);
+        ik_history.push_back(
+            {0, rho_start.head(3).norm(), rho_start.tail(3).norm(), theta_s_err.maxCoeff(), 0.0});
+    }
+
     while (err && loop_counter_i < max_itr_l_ && !st.stop_requested()) //**Alg2:L6
     {
         loop_counter_i = loop_counter_i + 1; //**Alg2:L7
@@ -568,7 +611,21 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::call_cc_ik_solver(const Eige
         err = ((theta_s_err.array() > theta_s_tol_.array()).any() || rho.head(3).norm() > eps_rw_ ||
                rho.tail(3).norm() > eps_rv_);
 
+        if (record_ik_history_)
+        {
+            ik_history.push_back({loop_counter_i, rho.head(3).norm(), rho.tail(3).norm(), theta_s_err.maxCoeff(),
+                                  (theta_p - oldtheta_p).norm()});
+        }
+
     } //**Alg2:L13
+
+    if (record_ik_stats_)
+    {
+        Eigen::VectorXd ik_solution(slist.cols());
+        ik_solution << theta_p, theta_s;
+        this->record_ik_solve_(loop_counter_i, rho, theta_s_err.maxCoeff(), !err, ik_start_time,
+                               std::move(ik_history), ik_solution);
+    }
 
     if (!err) //**Alg2:L14
     {
@@ -621,6 +678,18 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::call_cc_ik_solver(const Eige
     bool err = ((theta_s_err.array() > theta_s_tol_.array()).any() || rho.head(3).norm() > eps_rw_ ||
                 rho.tail(3).norm() > eps_rv_);
 
+    // IK diagnostics (only when enabled; read-only, does not affect the solve)
+    const auto ik_start_time = std::chrono::high_resolution_clock::now();
+    std::vector<IkIterationStats> ik_history;
+    if (record_ik_history_)
+    {
+        Eigen::VectorXd thetalist_start(slist.cols());
+        thetalist_start << theta_p, theta_s;
+        const Eigen::VectorXd rho_start = closure_error(slist, thetalist_start);
+        ik_history.push_back(
+            {0, rho_start.head(3).norm(), rho_start.tail(3).norm(), theta_s_err.maxCoeff(), 0.0});
+    }
+
     while (err && loop_counter_i < max_itr_l_) //**Alg2:L6
     {
         loop_counter_i = loop_counter_i + 1; //**Alg2:L7
@@ -656,7 +725,21 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::call_cc_ik_solver(const Eige
         err = ((theta_s_err.array() > theta_s_tol_.array()).any() || rho.head(3).norm() > eps_rw_ ||
                rho.tail(3).norm() > eps_rv_);
 
+        if (record_ik_history_)
+        {
+            ik_history.push_back({loop_counter_i, rho.head(3).norm(), rho.tail(3).norm(), theta_s_err.maxCoeff(),
+                                  (theta_p - oldtheta_p).norm()});
+        }
+
     } //**Alg2:L13
+
+    if (record_ik_stats_)
+    {
+        Eigen::VectorXd ik_solution(slist.cols());
+        ik_solution << theta_p, theta_s;
+        this->record_ik_solve_(loop_counter_i, rho, theta_s_err.maxCoeff(), !err, ik_start_time,
+                               std::move(ik_history), ik_solution);
+    }
 
     if (!err) //**Alg2:L14
     {
@@ -784,6 +867,14 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::solve_loop_closure(const Eig
     Eigen::VectorXd rho = closure_error(slist, thetalist);
     bool err = rho.head(3).norm() > eps_rw_ || rho.tail(3).norm() > eps_rv_;
 
+    // IK diagnostics (only when enabled; read-only, does not affect the solve)
+    const auto ik_start_time = std::chrono::high_resolution_clock::now();
+    std::vector<IkIterationStats> ik_history;
+    if (record_ik_history_)
+    {
+        ik_history.push_back({0, rho.head(3).norm(), rho.tail(3).norm(), 0.0, 0.0}); // theta_s pinned: error 0
+    }
+
     int loop_counter_i = 0;
     while (err && loop_counter_i < max_itr_l_ && !st.stop_requested())
     {
@@ -822,6 +913,16 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::solve_loop_closure(const Eig
         thetalist = trial;
         rho = rho_trial;
         err = rho.head(3).norm() > eps_rw_ || rho.tail(3).norm() > eps_rv_;
+
+        if (record_ik_history_)
+        {
+            ik_history.push_back({loop_counter_i, rho.head(3).norm(), rho.tail(3).norm(), 0.0, delta_theta_p.norm()});
+        }
+    }
+
+    if (record_ik_stats_)
+    {
+        this->record_ik_solve_(loop_counter_i, rho, 0.0, !err, ik_start_time, std::move(ik_history), thetalist);
     }
 
     if (!err)
@@ -829,6 +930,25 @@ std::optional<Eigen::VectorXd> CcAffordancePlanner::solve_loop_closure(const Eig
         return thetalist;
     }
     return std::nullopt; // no solution found within max_itr_l_
+}
+
+void CcAffordancePlanner::record_ik_solve_(const int iterations, const Eigen::VectorXd &rho, const double theta_s_err,
+                                           const bool converged,
+                                           const std::chrono::high_resolution_clock::time_point &start_time,
+                                           std::vector<IkIterationStats> history,
+                                           const Eigen::VectorXd &solution)
+{
+    IkSolveStats stats;
+    stats.iterations = iterations;
+    stats.closure_err_ang = rho.head(3).norm();
+    stats.closure_err_lin = rho.tail(3).norm();
+    stats.theta_s_err = theta_s_err;
+    stats.converged = converged;
+    stats.solve_time = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::high_resolution_clock::now() - start_time);
+    stats.history = std::move(history);
+    stats.solution = solution;
+    ik_stats_.push_back(std::move(stats));
 }
 
 } // namespace cc_affordance_planner
