@@ -164,7 +164,7 @@ def fig_ik_time(data, out, warmup=100):
             ax.semilogx(t, y, color=COLORS[m], linewidth=2.0, solid_capstyle="round")
             med = float(np.median(t))
             ax.plot([med], [50], "o", ms=4.5, color=COLORS[m], mec="white", mew=0.8, zorder=5)
-            ax.annotate(f"{med:.2f} ms" if med < 1 else f"{med:.1f} ms", (med, 50), xytext=(6, -2),
+            ax.annotate(f"{med:.3f} ms" if med < 1 else f"{med:.2f} ms", (med, 50), xytext=(6, -2),
                         textcoords="offset points", ha="left", va="top", fontsize=7.5, fontweight="bold",
                         color=pb.INK)
         ax.set_xlim(0.05, 2e3)

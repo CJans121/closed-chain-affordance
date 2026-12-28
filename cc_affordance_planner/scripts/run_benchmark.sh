@@ -19,10 +19,10 @@ for robot in ur5 spot kinova; do
     esac
     mkdir -p "$OUT/main/$robot" "$OUT/order/$robot"
     echo "== $robot: main run ($N queries)"
-    "$BIN" --robot "$robot" "${config[@]}" --queries "$N" --budget 10000 --history 100 --seed 1 \
+    "$BIN" --robot "$robot" ${config[@]+"${config[@]}"} --queries "$N" --budget 10000 --history 100 --seed 1 \
         --out "$OUT/main/$robot"
     echo "== $robot: validation run (200 queries, tight thresholds)"
-    "$BIN" --robot "$robot" "${config[@]}" --queries 200 --budget 10000 --history 200 --seed 1 \
+    "$BIN" --robot "$robot" ${config[@]+"${config[@]}"} --queries 200 --budget 10000 --history 200 --seed 1 \
         --eps-ang 1e-9 --eps-lin 1e-10 --out "$OUT/order/$robot"
 done
 

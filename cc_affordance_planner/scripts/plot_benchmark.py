@@ -267,7 +267,7 @@ def table_tex(data, robots, out, default_budget, history):
                 its[t] = statistics.median(v)
             tm = statistics.median(int(by_q[q][m]["planning_time_us"]) for q in both if q >= history) / 1000
             name = ROBOT_NAMES[r] if i == 0 else ""
-            tfmt = f"{tm:.2f}" if tm < 1 else f"{tm:.1f}"
+            tfmt = f"{tm:.3f}" if tm < 1 else f"{tm:.2f}"
             lines.append(f"{name} & {LABELS[m]} & {succ:.0f}\\% & {its[1]:.0f} & {its[4]:.0f} & {tfmt} \\\\")
         if r != robots[-1]:
             lines.append("\\addlinespace")
@@ -337,7 +337,7 @@ def supp_planning_time(data, r, out, history):
         ax.semilogx(t, 100 * np.arange(1, len(t) + 1) / len(t), color=COLORS[m], linewidth=2.5)
         med = float(np.median(t))
         ax.plot([med], [50], "o", color=COLORS[m], markersize=5, markeredgecolor="white", markeredgewidth=0.8)
-        ax.annotate(f"{med:.2f} ms" if med < 1 else f"{med:.1f} ms", (med, 50), xytext=(6, -10),
+        ax.annotate(f"{med:.3f} ms" if med < 1 else f"{med:.2f} ms", (med, 50), xytext=(6, -10),
                     textcoords="offset points", fontsize=7.5, color=INK)
     ax.set_xlim(0.1, 2000)
     ax.set_ylim(0, 100)
