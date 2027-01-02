@@ -9,6 +9,7 @@
 #define CC_AFFORDANCE_PLANNER
 
 #include <Eigen/Core>
+#include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 #include <affordance_util/affordance_util.hpp>
 #include <chrono>
@@ -128,6 +129,19 @@ enum class IkFormulation
 };
 
 /**
+ * @brief Enum representing when the LOOP_CLOSURE formulation with the inverse update method damps its steps.
+ * RESIDUAL_FALLBACK takes a damped step only if the Newton step does not reduce the closure error. ADAPTIVE decides by
+ * the conditioning of the closure Jacobian Np alone: with sigma its smallest singular value, the squared damping is
+ * (1 - (sigma / damping_threshold)^2) * max_damping^2 below damping_threshold and zero above it, and there is no
+ * fallback step.
+ */
+enum class ClosureDamping
+{
+    RESIDUAL_FALLBACK,
+    ADAPTIVE
+};
+
+/**
  * @brief Designed to contain the result of the Closed-chain Affordance planner with fields:
  * success indicating success; trajectory_description indicating full or partial trajectory with values, "FULL",
  * "PARTIAL", or "UNSET"; joint_trajectory representing the joint trajectory; planning_time representing time taken for
@@ -194,6 +208,9 @@ struct PlannerConfig
     IkFormulation ik_formulation = IkFormulation::PROJECTION;
     bool record_ik_stats = false;   // record per-solve IK diagnostics in PlannerResult::ik_stats
     bool record_ik_history = false; // also record per-iteration IK diagnostics (implies record_ik_stats)
+    ClosureDamping closure_damping = ClosureDamping::RESIDUAL_FALLBACK; // for LOOP_CLOSURE with the inverse method
+    double damping_threshold = 0.02; // ADAPTIVE: smallest singular value of Np below which steps are damped
+    double max_damping = 0.01;       // ADAPTIVE: damping where Np is singular
 };
 
 /**
@@ -335,12 +352,16 @@ class CcAffordancePlanner
                                                      std::stop_token st);
 
   protected:
+    constexpr static size_t twist_length_ = 6; // length of a twist vector
     size_t nof_pjoints_;            // number of primary joints
     size_t nof_sjoints_;            // number of secondary joints
     double cond_N_threshold_ = 100; // condition number threshold for N to be considered singular
     bool dls_flag_ = false;         // flag indicating whether DLS method was used
     constexpr static double lambda_ = 1.1; // damping factor for the DLS method
     constexpr static double goal_min_ = 1e-5; // minimum magnitude to clamp secondary goals to avoid numerical issues
+    ClosureDamping closure_damping_ = ClosureDamping::RESIDUAL_FALLBACK; // when LOOP_CLOSURE steps are damped
+    double damping_threshold_; // ADAPTIVE damping: smallest singular value of Np below which steps are damped
+    double max_damping_;       // ADAPTIVE damping: damping where Np is singular
 
   private:
     //--Planner config parameters
@@ -353,7 +374,6 @@ class CcAffordancePlanner
     bool record_ik_history_ = false;          // record per-iteration IK diagnostics
     std::vector<IkSolveStats> ik_stats_;      // IK diagnostics for the current trajectory
     //--EOF Planner config parameters
-    constexpr static size_t twist_length_ = 6; // length of a twist vector
     Eigen::VectorXd theta_s_tol_;              // IK tolerance for secondary joint goal vector
 
     /**

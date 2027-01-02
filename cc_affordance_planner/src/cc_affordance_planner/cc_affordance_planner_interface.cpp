@@ -41,6 +41,11 @@ CcAffordancePlannerInterface::CcAffordancePlannerInterface(const PlannerConfig &
 
         throw std::invalid_argument("Planner config: 'ik_max_itr' must be in the range [2, 100000]");
     }
+
+    if (!(planner_config.damping_threshold > 0) || !(planner_config.max_damping > 0))
+    {
+        throw std::invalid_argument("Planner config: 'damping_threshold' and 'max_damping' must be positive");
+    }
 }
 
 PlannerResult CcAffordancePlannerInterface::generate_joint_trajectory(

@@ -189,6 +189,9 @@ plannerConfig.closure_err_threshold_ang = 1e-4; // Threshold for the closed-chai
 plannerConfig.closure_err_threshold_lin = 1e-5; // Threshold for the closed-chain closure linear error
 plannerConfig.ik_max_itr = 200; // Limit for the number of iterations for the closed-chain IK solver
 plannerConfig.ik_formulation = cc_affordance_planner::IkFormulation::PROJECTION; // closed-chain IK formulation. Choices are PROJECTION (CCA paper) and LOOP_CLOSURE (secondary joints pinned at their goals, Newton-Raphson on the loop-closure equations). The update method applies to either.
+plannerConfig.closure_damping = cc_affordance_planner::ClosureDamping::RESIDUAL_FALLBACK; // when LOOP_CLOSURE with the inverse method damps its steps. Choices are RESIDUAL_FALLBACK (only if the Newton step does not reduce the closure error) and ADAPTIVE (where the closure Jacobian is poorly conditioned)
+plannerConfig.damping_threshold = 0.02; // for ADAPTIVE, smallest singular value of the closure Jacobian below which steps are damped
+plannerConfig.max_damping = 0.01; // for ADAPTIVE, damping at a singularity. Higher values need more IK iterations
 ```
 
 Optional task description parameters:

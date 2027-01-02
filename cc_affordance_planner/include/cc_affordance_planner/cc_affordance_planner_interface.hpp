@@ -50,6 +50,11 @@ class CcAffordancePlannerInterface
      * - `ik_formulation`: (Advanced) Specifies the closed-chain IK formulation. Possible values are `PROJECTION` (CCA
      * paper) and `LOOP_CLOSURE` (secondary joints pinned at their goals, Newton-Raphson on the loop-closure equations).
      * Default is `PROJECTION`.
+     * - `closure_damping`: (Advanced) Specifies when `LOOP_CLOSURE` with the inverse method damps its steps. Possible
+     * values are `RESIDUAL_FALLBACK` (only if the Newton step does not reduce the closure error) and `ADAPTIVE` (where
+     * the closure Jacobian is poorly conditioned). Default is `RESIDUAL_FALLBACK`.
+     * - `damping_threshold`, `max_damping`: (Advanced) For `ADAPTIVE`, the smallest singular value of the closure
+     * Jacobian below which steps are damped, and the damping at a singularity.
      * - `closure_error_threshold_ang`: (Advanced) Specifies the angular error threshold for closed-chain closure.
      * Default is 1e-4.
      * - `closure_error_threshold_lin`: (Advanced) Specifies the linear error threshold for closed-chain closure.

@@ -95,6 +95,9 @@ CcAffordancePlanner::CcAffordancePlanner(const PlannerConfig &plannerConfig)
       max_itr_l_(plannerConfig.ik_max_itr)
 {
     ik_formulation_ = plannerConfig.ik_formulation;
+    closure_damping_ = plannerConfig.closure_damping;
+    damping_threshold_ = plannerConfig.damping_threshold;
+    max_damping_ = plannerConfig.max_damping;
     record_ik_history_ = plannerConfig.record_ik_history;
     record_ik_stats_ = plannerConfig.record_ik_stats || plannerConfig.record_ik_history;
 }
@@ -803,6 +806,9 @@ void CcAffordancePlanner::adjust_for_closure_error(
 // inverse method, a step that does not reduce the closure error is replaced by a damped least-squares step, which
 // moves the joints off singular configurations where the Newton step cannot make progress. The transpose step weights
 // each singular direction by its singular value, so it is not amplified near singularities and is taken as is.
+//
+// With ClosureDamping::ADAPTIVE, the inverse method instead damps every step taken where the smallest singular value of
+// Np is below a threshold, more the closer it is to zero (standard adaptive damping), and has no fallback.
 //------------------------------------------------------------------------------------------------------------------
 namespace
 {
@@ -822,6 +828,27 @@ Eigen::VectorXd closure_error(const Eigen::MatrixXd &slist, const Eigen::VectorX
 
 Eigen::VectorXd CcAffordancePlannerInverse::compute_closure_step(const Eigen::MatrixXd &Np, const Eigen::VectorXd &rho)
 {
+    if (closure_damping_ == ClosureDamping::ADAPTIVE)
+    {
+        // Damped least squares from the eigendecomposition Np * Np^T = V * diag(w) * V^T, whose eigenvalues w are the
+        // squared singular values of Np in increasing order. The damping depends on the smallest one alone, not on the
+        // closure error.
+        using Matrix6d = Eigen::Matrix<double, twist_length_, twist_length_>;
+        using Vector6d = Eigen::Matrix<double, twist_length_, 1>;
+        const Matrix6d NNt = Np * Np.transpose();
+        const Eigen::SelfAdjointEigenSolver<Matrix6d> eig(NNt);
+        const Vector6d w = eig.eigenvalues().cwiseMax(0.0);
+        const double ratio_sq = w[0] / (damping_threshold_ * damping_threshold_);
+        double damping_sq = 0.0;
+        if (ratio_sq < 1.0)
+        {
+            dls_flag_ = true;
+            damping_sq = (1.0 - ratio_sq) * max_damping_ * max_damping_;
+        }
+        const Vector6d projected = eig.eigenvectors().transpose() * rho;
+        return Np.transpose() * (eig.eigenvectors() * projected.cwiseQuotient((w.array() + damping_sq).matrix()));
+    }
+
     // Newton step (minimum-norm, rank-revealing pseudoinverse)
     return Np.completeOrthogonalDecomposition().pseudoInverse() * rho;
 }
@@ -829,6 +856,11 @@ Eigen::VectorXd CcAffordancePlannerInverse::compute_closure_step(const Eigen::Ma
 std::optional<Eigen::VectorXd> CcAffordancePlannerInverse::compute_fallback_closure_step(const Eigen::MatrixXd &Np,
                                                                                         const Eigen::VectorXd &rho)
 {
+    if (closure_damping_ == ClosureDamping::ADAPTIVE)
+    {
+        return std::nullopt; // The step is already damped where Np is poorly conditioned
+    }
+
     // Damped least squares
     constexpr double dls_lambda = 1e-2;
     dls_flag_ = true;
